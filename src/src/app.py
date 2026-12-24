@@ -67,6 +67,8 @@ def get_limiter() -> RateLimiter:
         _limiter = RateLimiter(
             requests_per_minute=cfg.rate_limit.requests_per_minute,
             tokens_per_minute=cfg.rate_limit.tokens_per_minute,
+            key_requests_per_minute=cfg.rate_limit.key_requests_per_minute,
+            key_tokens_per_minute=cfg.rate_limit.key_tokens_per_minute,
         )
     return _limiter
 
@@ -86,10 +88,8 @@ def get_policy_engine() -> PolicyEngine:
     if _policy_engine is None:
         cfg = get_config()
         if cfg.policy_file:
-            try:
-                policy_config = load_policies(cfg.policy_file)
-            except (FileNotFoundError, ValueError):
-                policy_config = PolicyConfig()
+            # Fail closed: an empty policy set would ALLOW every request.
+            policy_config = load_policies(cfg.policy_file)
         else:
             policy_config = PolicyConfig()
         _policy_engine = PolicyEngine(policy_config)
@@ -220,6 +220,7 @@ async def chat(
         data_classification=request.data_classification,
         jurisdiction=request.jurisdiction,
         metadata=request.metadata or {},
+        authenticated_as=auth_client,
     )
     policy_result = policy_engine.evaluate(policy_context)
 
@@ -319,7 +320,7 @@ async def chat(
 
     # --- Rate limiting ---
     try:
-        limiter.check(request.client_id)
+        limiter.check(request.client_id, auth_client)
     except RateLimitExceeded as exc:
         log_request(
             client_id=request.client_id,
@@ -400,7 +401,9 @@ async def chat(
 
     # --- Record token usage for rate limiting ---
     try:
-        limiter.record_tokens(request.client_id, result.usage.total_tokens)
+        limiter.record_tokens(
+            request.client_id, result.usage.total_tokens, auth_client
+        )
     except RateLimitExceeded:
         pass  # Already served this request; log but do not reject
 

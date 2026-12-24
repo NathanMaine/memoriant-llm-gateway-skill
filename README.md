@@ -169,6 +169,8 @@ Edit `src/config/example.config.json` to set providers, API keys, rate limits, a
 export OPENAI_API_KEY=sk-your-key-here
 ```
 
+Rate limits apply to each `client_id` and also to each API key. If many users share one key, set `key_requests_per_minute` and `key_tokens_per_minute` under `rate_limit`.
+
 Customize policy rules in `src/config/policies/default.yaml`.
 
 ### Generate Compliance Evidence
@@ -209,7 +211,7 @@ src/
     models.py       - Request/response Pydantic models
     provider.py     - Provider adapter (OpenAI-compatible, with stub mode)
     router.py       - Model alias -> provider routing
-    limiter.py      - In-memory per-client rate limiter
+    limiter.py      - In-memory rate limiter (per client_id and per API key)
     telemetry.py    - Structured logging to stdout + log file
     audit.py        - Immutable hash-chain audit trail
     policy.py       - Policy-as-code engine (YAML rules)

@@ -16,7 +16,7 @@ Evidence packages are exported as JSON documents that contain:
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -76,7 +76,7 @@ SOC2_CONTROLS: List[ComplianceControl] = [
             "monitoring procedures to identify changes to configurations "
             "that result in the introduction of new vulnerabilities."
         ),
-        audit_filters={"actions": ["chat_completion", "policy_violation"]},
+        audit_filters={},  # every event, including blocked requests
     ),
     ComplianceControl(
         control_id="CC7.2",
@@ -136,7 +136,7 @@ HIPAA_CONTROLS: List[ComplianceControl] = [
             "that record and examine activity in information systems that "
             "contain or use electronic protected health information."
         ),
-        audit_filters={"actions": ["chat_completion"]},
+        audit_filters={},  # every event, including blocked requests
     ),
     ComplianceControl(
         control_id="164.312(c)(1)",
@@ -354,23 +354,45 @@ def _filter_by_date(
     Args:
         entries: Audit entries to filter.
         date_start: ISO date string for start of range.
-        date_end: ISO date string for end of range.
+        date_end: ISO date string for end of range. A date without a time
+            covers that whole day; a time without a fraction covers that
+            whole second. Values without an offset are read as UTC.
 
     Returns:
         Entries within the specified date range.
+
+    Raises:
+        ValueError: If a bound is not an ISO 8601 date or datetime.
     """
     if not date_start and not date_end:
         return list(entries)
 
+    start = _parse_timestamp(date_start) if date_start else None
+    end = None
+    if date_end:
+        end = _parse_timestamp(date_end)
+        if len(date_end) == 10:
+            end += timedelta(days=1, microseconds=-1)
+        elif "." not in date_end:
+            end += timedelta(seconds=1, microseconds=-1)
+
     result: List[AuditEntry] = []
     for entry in entries:
-        ts = entry.timestamp
-        if date_start and ts < date_start:
+        ts = _parse_timestamp(entry.timestamp)
+        if start and ts < start:
             continue
-        if date_end and ts > date_end:
+        if end and ts > end:
             continue
         result.append(entry)
     return result
+
+
+def _parse_timestamp(value: str) -> datetime:
+    """Parse an ISO 8601 date or datetime into an aware datetime."""
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def _build_summary(entries: List[AuditEntry]) -> Dict[str, Any]:

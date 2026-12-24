@@ -37,10 +37,13 @@ class ModelAlias:
 
 @dataclass
 class RateLimitConfig:
-    """Rate-limit parameters (per client_id)."""
+    """Rate-limit parameters (per client_id and per authenticated API key)."""
 
     requests_per_minute: int = 20
     tokens_per_minute: Optional[int] = None
+    # Per API key; unset means the same as the per-client_id value.
+    key_requests_per_minute: Optional[int] = None
+    key_tokens_per_minute: Optional[int] = None
 
 
 @dataclass
@@ -117,6 +120,8 @@ def load_config(path: Union[str, Path]) -> GatewayConfig:
     rate_limit = RateLimitConfig(
         requests_per_minute=rate_limit_raw.get("requests_per_minute", 20),
         tokens_per_minute=rate_limit_raw.get("tokens_per_minute"),
+        key_requests_per_minute=rate_limit_raw.get("key_requests_per_minute"),
+        key_tokens_per_minute=rate_limit_raw.get("key_tokens_per_minute"),
     )
 
     auth_raw = raw.get("auth", {})

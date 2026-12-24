@@ -84,9 +84,9 @@ When multiple rules could match a request:
 1. DENY rules take precedence over all others
 2. REQUIRE_APPROVAL rules take precedence over ALLOW
 3. First matching REQUIRE_APPROVAL rule wins
-4. If no rule matches, the default action applies (configurable: ALLOW or DENY)
+4. If no rule matches, the request is ALLOWED
 
-**Recommendation for regulated environments:** Set the default action to DENY (allowlist model). This means new request types are blocked until a policy rule explicitly permits them.
+**Important for regulated environments:** The engine has no configurable default action and `ALLOW` rules do not build an allowlist. Anything no DENY or REQUIRE_APPROVAL rule matches is allowed, so write an explicit rule for every case that must be blocked. A top-level `default_action` key is ignored.
 
 ### Condition Reference
 
@@ -96,7 +96,7 @@ When multiple rules could match a request:
 | `data_classification` | Matches the `data_classification` field in the request JSON | Require approval for PHI |
 | `jurisdiction` | Matches the `jurisdiction` field in the request JSON | Flag EU requests for residency review |
 | `blocked_models` | Denies access to specific model aliases | Block GPT-4 for certain clients |
-| `blocked_clients` | Denies access to specific client IDs | Block a compromised client key |
+| `blocked_clients` | Matches the request `client_id` or the authenticated API key name | Block a compromised key by listing its name (callers choose `client_id`, so listing that alone can be bypassed) |
 | `blocked_keywords` | Scans prompt for literal strings | Block competitor mentions |
 | `max_prompt_length` | Flags prompts exceeding character limit | Block prompts > 50,000 chars |
 
@@ -162,31 +162,38 @@ The gateway writes one JSONL entry per request to an append-only audit log. The 
 
 ```json
 {
-  "entry_index": 42,
+  "timestamp": "2025-03-25T14:30:00.123456+00:00",
   "request_id": "gw-a1b2c3d4e5f6",
-  "ts": "2025-03-25T14:30:00Z",
   "client_id": "finance-team-1",
-  "model_alias": "default-chat",
-  "provider": "openai",
+  "model": "default-chat",
+  "action": "chat_completion",
+  "prompt_hash": "<64-char hex>",
+  "response_hash": "<64-char hex, or empty if no response>",
   "policy_decision": "ALLOW",
-  "triggered_rules": [],
-  "prompt_hash": "sha256:<64-char-hex>",
-  "response_hash": "sha256:<64-char-hex>",
-  "prompt_tokens": 47,
-  "completion_tokens": 215,
-  "total_tokens": 262,
-  "prev_hash": "sha256:<hash of previous entry>",
-  "chain_hash": "sha256:<hash of this entire entry>"
+  "previous_hash": "<chain_hash of the previous entry>",
+  "chain_hash": "<64-char hex>",
+  "metadata": {
+    "provider": "openai",
+    "usage": {"prompt_tokens": 47, "completion_tokens": 215, "total_tokens": 262},
+    "triggered_rules": [],
+    "authenticated_as": "dev-key-1"
+  }
 }
 ```
 
+`action` is one of `chat_completion`, `policy_violation`, `approval_required`, or `auth_failure`. The keys inside `metadata` vary by action.
+
 ### Verifying Chain Integrity
 
-To verify the audit trail has not been tampered with:
+Use `verify_chain()` in `src/src/audit.py`, or do the same by hand:
 
 1. Read all entries in order
-2. For each entry N: compute SHA-256 of entries 1..N-1 and compare to entry N's `prev_hash`
-3. If any `prev_hash` doesn't match, the entry at position N was modified or an entry was inserted/deleted
+2. The first entry's `previous_hash` must be 64 zeros
+3. For each entry, recompute `chain_hash`: SHA-256 of the JSON of every field except `chain_hash`, serialized with sorted keys and no whitespace (`json.dumps(fields, sort_keys=True, separators=(",", ":"))`)
+4. For each entry after the first, `previous_hash` must equal the preceding entry's `chain_hash`
+5. A mismatch means an entry was modified, inserted, or deleted
+
+The chain alone cannot show that entries were removed from the end of the log. Compare the entry count, last `chain_hash`, or Merkle root with a value recorded elsewhere.
 
 A Merkle tree root can be computed across all `chain_hash` values for efficient integrity verification of large audit logs.
 
@@ -221,7 +228,7 @@ Configure in `config.json`:
 }
 ```
 
-Rate limiting is applied per `client_id` in the request. If a client exceeds the limit, the gateway returns HTTP 429 and logs the rate-limit event to the audit trail.
+Limits are applied per `client_id` in the request and, when authentication is on, per API key as well, so changing `client_id` does not reset them. Per-key limits default to the values above. If several users share one key, raise them with `key_requests_per_minute` and `key_tokens_per_minute`. With authentication off, only the caller-chosen `client_id` is limited. If a caller exceeds either limit, the gateway returns HTTP 429 and logs the rate-limit event to the audit trail.
 
 **Designing rate limits for compliance:**
 - Set `requests_per_minute` low enough to prevent bulk data exfiltration (e.g., a client making 1000 requests in a minute to extract CUI piecemeal)
@@ -247,21 +254,24 @@ For audit purposes, generate a structured evidence package for a specific compli
 
 ```json
 {
+  "package_id": "ep-20250401090000",
+  "generated_at": "2025-04-01T09:00:00+00:00",
   "framework": "HIPAA",
   "control_id": "164.312(b)",
   "control_title": "Audit Controls",
-  "period_start": "2025-01-01T00:00:00Z",
-  "period_end": "2025-03-31T23:59:59Z",
-  "generated_at": "2025-03-25T14:30:00Z",
+  "control_description": "Implement hardware, software, and/or procedural mechanisms ...",
+  "date_range_start": "2025-01-01",
+  "date_range_end": "2025-03-31",
+  "total_entries": 4821,
+  "matching_entries": 4821,
+  "chain_verification": {"valid": true, "entry_count": 4821, "errors": [], "merkle_root": "<64-char hex>"},
   "summary": {
     "total_requests": 4821,
-    "policy_allowed": 4710,
-    "policy_denied": 89,
-    "policy_approval_required": 22,
-    "chain_integrity_verified": true,
-    "chain_entries": 4821
+    "unique_clients": 12,
+    "policy_decisions": {"ALLOW": 4710, "DENY": 89, "REQUIRE_APPROVAL": 22},
+    "models_used": ["default-chat"]
   },
-  "evidence_entries": [...]
+  "entries": []
 }
 ```
 
@@ -293,7 +303,7 @@ For audit purposes, generate a structured evidence package for a specific compli
 
 1. Ask the user: What data classifications need special handling? What jurisdictions are in scope? What behaviors must be blocked outright vs. require approval?
 2. Map each requirement to a rule with an appropriate action and conditions.
-3. Determine the default action (recommend DENY for regulated environments).
+3. Remember that unmatched requests are allowed: confirm every case that must be blocked has a rule.
 4. Review the policy for gaps: are there request types that would slip through without a rule?
 5. Add opaque rule identifiers for production use.
 6. Output the complete YAML policy file.
@@ -301,9 +311,9 @@ For audit purposes, generate a structured evidence package for a specific compli
 ### Auditing an Existing Deployment
 
 1. Read the audit log JSONL (or have the user provide a sample).
-2. Verify hash chain integrity: check that each `prev_hash` matches the hash of the preceding entry.
+2. Verify hash chain integrity as described in Verifying Chain Integrity.
 3. Identify any DENY or REQUIRE_APPROVAL decisions and explain the triggered rule.
-4. Flag anomalies: entries with missing fields, gaps in `entry_index`, or broken chain links.
+4. Flag anomalies: entries with missing fields, unparseable lines, or broken chain links.
 5. Summarize the audit period: total requests, allow/deny/approval breakdown, any PII-triggered denials.
 
 ### Generating a Compliance Evidence Package
@@ -325,7 +335,7 @@ For audit purposes, generate a structured evidence package for a specific compli
 **Claude should:**
 1. Ask: What models are available? What data_classification labels does the system use? Is there an internal/compliant model available?
 2. Write rules: block-pii (DENY), block-phi-external (DENY on PHI classification), require-approval-high-sensitivity (REQUIRE_APPROVAL for PHI + approved internal model), eu-residency (if EU users in scope)
-3. Set default action to DENY
+3. State that unmatched requests are allowed, so PHI must be caught by an explicit classification rule
 4. Note that PHI should only be allowed to compliant internal endpoints if any are configured
 
 ### Example 2: Verifying audit trail integrity
@@ -334,7 +344,7 @@ For audit purposes, generate a structured evidence package for a specific compli
 
 **Claude should:**
 1. Parse each JSONL entry
-2. For each entry N, verify: `prev_hash` matches SHA-256 of the raw JSON of entry N-1
+2. For each entry, recompute `chain_hash` and check that `previous_hash` equals the preceding entry's `chain_hash`
 3. If any entry fails: report the exact index, the expected hash vs. found hash, and note this constitutes evidence of tampering or log corruption
 4. If all entries pass: confirm the chain is intact, report total entries and date range
 

@@ -1,14 +1,20 @@
 # Security Policy
 
-## What This Plugin Does
+## What This Repository Contains
 
-This plugin consists entirely of markdown instruction files (SKILL.md and agent .md files). It contains:
-- No executable code
-- No shell scripts
-- No network calls
-- No file system modifications beyond what Claude Code normally does
+Two parts with different risk profiles:
 
-All operations (reading policy YAML files, reading audit trail JSONL, writing evidence packages) are performed by Claude Code itself using its standard tools, not by any code in this plugin.
+- **The plugin** (`skills/`, `agents/`, `.claude-plugin/`): markdown instructions and manifests. Claude Code carries them out with its own tools.
+- **The gateway** (`src/`): a Python (FastAPI) HTTP server with third-party dependencies listed in `src/requirements.txt`. It runs only if you start it.
+
+## What the Gateway Does When Run
+
+- Listens for HTTP requests. It does not terminate TLS, so keep it on localhost or behind a TLS proxy.
+- Sends prompts of allowed requests to the provider `base_url` set in its config, with the API key read from the environment variable named there.
+- Writes a log file and a JSONL audit trail. Prompts and responses are recorded as hashes, not as text.
+- Checks `X-API-Key` against SHA-256 hashes only when `auth.enabled` is true. It is off if the config omits it.
+
+Known limits: rate limits are held in memory per process and reset on restart. `client_id` is chosen by the caller, so use authentication if limits or blocks must hold. PII detection is pattern matching and will miss cases. Do not deploy with the example key hash in `src/config/example.config.json`.
 
 ## Sensitive Content Handling
 
@@ -31,9 +37,8 @@ If you discover a security issue, please email nathan@memoriant.com (do not open
 
 We will respond within 48 hours and provide a fix timeline.
 
-## Auditing This Plugin
+## Auditing This Repository
 
-This plugin is easy to audit:
-1. All files are markdown — readable in any text editor
-2. No `node_modules`, no Python packages, no compiled binaries
-3. Review `skills/llm-gateway/SKILL.md` to see exactly what instructions are given to the AI
+1. Plugin: read `skills/llm-gateway/SKILL.md` and `agents/` to see the instructions given to the AI.
+2. Gateway: review `src/src/` and `src/requirements.txt` before running it.
+3. There are no compiled binaries or `node_modules`.

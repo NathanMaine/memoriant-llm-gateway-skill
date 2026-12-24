@@ -139,6 +139,7 @@ class RequestContext:
     data_classification: Optional[str] = None
     jurisdiction: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    authenticated_as: Optional[str] = None  # API key name, set by the gateway
 
 
 class PolicyEngine:
@@ -204,7 +205,7 @@ class PolicyEngine:
         - data_classification: Match against metadata classification
         - jurisdiction: Match against request jurisdiction
         - blocked_models: List of model names that are blocked
-        - blocked_clients: List of client IDs that are blocked
+        - blocked_clients: List of blocked client IDs or API key names
         - blocked_keywords: List of keywords to check in prompt
         - max_prompt_length: Maximum allowed prompt length (characters)
 
@@ -249,7 +250,12 @@ class PolicyEngine:
                 all_match = False
 
         if "blocked_clients" in conditions:
-            if context.client_id not in conditions["blocked_clients"]:
+            blocked = conditions["blocked_clients"]
+            # client_id is caller-chosen; the key name is not.
+            if (
+                context.client_id not in blocked
+                and context.authenticated_as not in blocked
+            ):
                 all_match = False
 
         if "blocked_keywords" in conditions:

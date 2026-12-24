@@ -20,7 +20,8 @@ Agent file: `agents/llm-gateway-auditor.md`
 
 ### Claude Code
 ```bash
-/install NathanMaine/memoriant-llm-gateway-skill
+/plugin marketplace add NathanMaine/memoriant-marketplace
+/plugin install memoriant-llm-gateway-skill@memoriant-marketplace
 /llm-gateway
 ```
 

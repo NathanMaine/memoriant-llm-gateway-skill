@@ -16,14 +16,16 @@ The LLM gateway space has mature routing tools. None of them answer the question
 ## Install
 
 ```bash
-/install NathanMaine/memoriant-llm-gateway-skill
+/plugin marketplace add NathanMaine/memoriant-marketplace
+/plugin install memoriant-llm-gateway-skill@memoriant-marketplace
 ```
 
 ## Cross-Platform Support
 
 ### Claude Code (Primary)
 ```bash
-/install NathanMaine/memoriant-llm-gateway-skill
+/plugin marketplace add NathanMaine/memoriant-marketplace
+/plugin install memoriant-llm-gateway-skill@memoriant-marketplace
 ```
 
 ### OpenAI Codex CLI
